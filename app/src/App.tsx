@@ -25,15 +25,10 @@ function StatusMessage({ status }: { status: DbStatus }) {
       body =
         "Rememora has no database at ~/.rememora/rememora.db yet. Run `rememora init` in a terminal to create one.";
       break;
-    case "DbUnencrypted":
-      title = "Database is unencrypted";
+    case "DbEncrypted":
+      title = "Database is encrypted";
       body =
-        "The Rememora database exists but is not encrypted. Run `rememora encrypt` in a terminal to migrate it, then reopen the app.";
-      break;
-    case "KeychainMissing":
-      title = "Encryption key not available";
-      body =
-        "The database is encrypted but no key was found in REMEMORA_KEY or the OS keychain. Run `rememora init` in a terminal first so the desktop app can decrypt it.";
+        "This database was encrypted by Rememora 1.x. Run `rememora decrypt` in a terminal to convert it, then reopen the app.";
       break;
     case "Other":
       title = "Could not open database";

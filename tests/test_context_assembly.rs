@@ -295,7 +295,7 @@ fn resume_cli_shows_handoff_and_active() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("r.db");
     {
-        let conn = rememora::db::open_with_options(&db, true).unwrap();
+        let conn = rememora::db::open(&db).unwrap();
         let a = session::start(&conn, "claude-code", Some("alpha"), None, "ledger", None, &Default::default()).unwrap();
         session::end(&conn, &a, "done", Some("next: backfill"), None).unwrap();
         session::start(&conn, "codex", Some("alpha"), None, "retries", None, &Default::default()).unwrap();
@@ -304,7 +304,7 @@ fn resume_cli_shows_handoff_and_active() {
         .unwrap()
         .env("REMEMORA_DB", &db)
         .current_dir(dir.path())
-        .args(["--no-encryption", "session", "resume", "--project", "alpha"])
+        .args(["session", "resume", "--project", "alpha"])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
@@ -317,7 +317,7 @@ fn resume_cli_shows_handoff_and_active() {
         .unwrap()
         .env("REMEMORA_DB", &db)
         .current_dir(dir.path())
-        .args(["--no-encryption", "context", "--project", "alpha", "--cheatsheet"])
+        .args(["context", "--project", "alpha", "--cheatsheet"])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
@@ -333,7 +333,7 @@ fn cheatsheet_flags_a_stale_handoff() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("r.db");
     {
-        let conn = rememora::db::open_with_options(&db, true).unwrap();
+        let conn = rememora::db::open(&db).unwrap();
         mem(&conn, "alpha", "decision", "kept fact", 0.6);
         let a = session::start(&conn, "claude-code", Some("alpha"), None, "ledger", None, &Default::default()).unwrap();
         session::end(&conn, &a, "done", Some("next: backfill"), None).unwrap();
@@ -343,7 +343,7 @@ fn cheatsheet_flags_a_stale_handoff() {
         .unwrap()
         .env("REMEMORA_DB", &db)
         .current_dir(dir.path())
-        .args(["--no-encryption", "context", "--project", "alpha", "--cheatsheet"])
+        .args(["context", "--project", "alpha", "--cheatsheet"])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);

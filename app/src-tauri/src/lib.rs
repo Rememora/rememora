@@ -4,8 +4,7 @@ use commands::AppState;
 
 /// Entry point invoked from `main.rs`.
 ///
-/// Opens the encrypted Rememora SQLite DB using the CLI's keychain-derived
-/// key (never prompts) and hands it to Tauri via managed state. Any failure
+/// Opens the Rememora SQLite DB read-only and hands it to Tauri via managed state. Any failure
 /// at open time is captured in `AppState` so the UI can render a targeted
 /// error message — the window still launches so users are not left staring
 /// at a dead dock icon.

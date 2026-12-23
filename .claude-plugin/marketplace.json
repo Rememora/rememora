@@ -9,7 +9,7 @@
       "name": "rememora",
       "source": "./plugin",
       "description": "Persistent cross-agent memory for Claude Code. Saves decisions, bug fixes, and patterns; searches memory before implementations — on the model's own judgment or on demand.",
-      "version": "1.7.0",
+      "version": "2.0.0",
       "author": {
         "name": "Rememora"
       },

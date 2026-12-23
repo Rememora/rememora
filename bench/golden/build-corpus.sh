@@ -21,17 +21,9 @@ set -euo pipefail
 
 OUT="${1:-${TMPDIR:-/tmp}/rememora-eval}"
 SRC_DB="${REMEMORA_SOURCE_DB:-$HOME/.rememora/rememora.db}"
-SRC_KEY="$(dirname "$SRC_DB")/key"
 
 mkdir -p "$OUT"
 cp "$SRC_DB" "$OUT/rememora.db"
-
-# crypto::default_key_file_path() (src/crypto.rs:16) derives <dirname REMEMORA_DB>/key,
-# so copying the key file beside the scratch DB gives a zero-keychain, zero-prompt open.
-if [ -f "$SRC_KEY" ]; then
-  cp "$SRC_KEY" "$OUT/key"
-  chmod 600 "$OUT/key"
-fi
 
 REMEMORA_DB="$OUT/rememora.db" rememora export --format json \
   | python3 -c '

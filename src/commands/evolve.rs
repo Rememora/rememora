@@ -560,14 +560,11 @@ fn apply_decision(
 /// Table the undo journal lives in.
 pub const UNDO_TABLE: &str = "evolve_undo";
 
-/// The journal used to be a cleartext `evolve-undo/*.jsonl` sidecar next to the
-/// database. That put memory ids, project names, actions and timestamps in
-/// plaintext beside a deliberately SQLCipher-encrypted store, and nothing ever
-/// told the user the file existed. It now lives *in* the database, so the
-/// encryption that covers the memories covers the record of what happened to
-/// them, and the journal row is written in the same transaction as the writes
-/// it reverses: a journal row that cannot be written aborts the whole decision,
-/// and a decision that rolls back leaves no journal row claiming it happened.
+/// The journal lives in the database rather than in a sidecar file, so there is
+/// one file to back up and protect, and the journal row is written in the same
+/// transaction as the writes it reverses: a journal row that cannot be written
+/// aborts the whole decision, and a decision that rolls back leaves no journal
+/// row claiming it happened.
 ///
 /// Created on demand rather than through `db::migrate` because only this
 /// command touches it, and creating it inside the decision transaction keeps
@@ -751,8 +748,7 @@ fn print_undo_log(conn: &Connection, project: Option<&str>, json_output: bool) -
 
     println!(
         "Undo journal ({} entr{}), newest first. Lives in the `{UNDO_TABLE}` table\n\
-         inside the database — under the same encryption as the memories, and\n\
-         with no cleartext sidecar file.\n",
+         inside the database, next to the memories.\n",
         entries.len(),
         if entries.len() == 1 { "y" } else { "ies" },
     );

@@ -86,15 +86,15 @@ Each checked item has a corresponding BDD-style test.
 - [x] Full assembly renders to markdown
 - [x] Empty project assembly shows "no memories" message
 
-## Encryption
+## Decrypting 1.x databases
 
-- [x] Plain DB detected as unencrypted
-- [x] Encrypted DB detected as encrypted
-- [x] Encrypt → decrypt roundtrip preserves data
-- [x] Wrong key fails to open encrypted DB
-- [x] FTS5 works with encryption
-- [x] WAL mode works with encryption
-- [x] Generated keys are unique and 256-bit
+- [x] Plain and missing files are detected as not encrypted
+- [x] Commands on an encrypted DB point at `decrypt` and change nothing
+- [x] Decrypt keeps the data and the encrypted original
+- [x] A wrong or missing key leaves everything as it was
+- [x] An existing backup is never overwritten
+- [x] Refuses while another process has the DB open; WAL writes are kept
+- [x] `--no-encryption` and a stray `REMEMORA_KEY` are ignored
 
 ## Concurrency
 

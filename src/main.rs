@@ -86,8 +86,9 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
-    /// Disable encryption (open database without applying encryption key)
-    #[arg(long, global = true)]
+    /// Ignored. Databases are never encrypted since 2.0; kept so existing
+    /// scripts and MCP registrations that pass it still run
+    #[arg(long, global = true, hide = true)]
     no_encryption: bool,
 }
 
@@ -529,10 +530,7 @@ enum Commands {
         days: u32,
     },
 
-    /// Encrypt an existing unencrypted database
-    Encrypt,
-
-    /// Decrypt an encrypted database back to plain SQLite
+    /// Convert a database encrypted by rememora 1.x to plain SQLite
     Decrypt,
 
     /// Interactive TUI dashboard for browsing memories
@@ -869,9 +867,8 @@ fn main() -> Result<()> {
         Commands::Setup { apply, project_dir, agent_files } => {
             return commands::setup::run(*apply, project_dir.as_deref(), *agent_files)
         }
-        Commands::Mcp => return commands::mcp::run(cli.no_encryption),
-        Commands::Encrypt => return commands::encrypt::run_encrypt(&db_path),
-        Commands::Decrypt => return commands::encrypt::run_decrypt(&db_path),
+        Commands::Mcp => return commands::mcp::run(),
+        Commands::Decrypt => return commands::decrypt::run(&db_path, cli.json),
         Commands::Desktop => return commands::desktop::run(),
         Commands::Update { check } => return commands::update::run(*check, cli.json),
         Commands::Backup { action: Some(BackupAction::Verify { snapshot }), .. } => {
@@ -887,7 +884,7 @@ fn main() -> Result<()> {
     }
 
     // First-run gate: require setup before any other command. `setup` is what
-    // creates the encryption key and wires agent hooks, so on the default path
+    // creates the database and writes agent instructions, so on the default path
     // a missing DB means the user skipped it. An explicit REMEMORA_DB is a
     // deliberate choice (CI, sandboxes, tests), so that path is initialised in
     // place instead of sending the caller off to edit agent config files.
@@ -897,7 +894,7 @@ fn main() -> Result<()> {
         );
     }
 
-    let conn = db::open_with_options(&db_path, cli.no_encryption)?;
+    let conn = db::open(&db_path)?;
 
     match cli.command {
         Commands::Save {
@@ -1233,7 +1230,7 @@ fn main() -> Result<()> {
             cli.json,
         ),
 
-        Commands::Encrypt | Commands::Decrypt | Commands::Desktop | Commands::Update { .. } => unreachable!("handled above"),
+        Commands::Decrypt | Commands::Desktop | Commands::Update { .. } => unreachable!("handled above"),
 
         Commands::Tui => commands::tui::run(&conn),
 
@@ -1369,7 +1366,7 @@ mod tests {
         ]));
         assert!(!allowed(&["project", "add", "p", "--description", "d"]));
         assert!(!allowed(&["setup", "--apply"]));
-        assert!(!allowed(&["encrypt"]));
+        assert!(!allowed(&["decrypt"]));
         assert!(!allowed(&["decrypt"]));
     }
 

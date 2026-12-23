@@ -4,7 +4,7 @@
 # - Generates ~/.ssh/rememora-sandbox keypair (ed25519, no passphrase) if
 #   missing.
 # - Mounts named volumes for ~/.claude (Claude Code OAuth credentials) and
-#   ~/.rememora (the encrypted SQLite DB) so they persist across container
+#   ~/.rememora (the SQLite DB) so they persist across container
 #   restarts.
 # - Mounts the host public key read-only at authorized_keys; this is the ONLY
 #   host bind mount, deliberately, to keep host isolation.

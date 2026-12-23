@@ -1,9 +1,7 @@
 //! Integration tests for `rememora setup --apply`.
 //!
-//! Issue #100 / #101 regression coverage: on hosts without an OS keychain
-//! backend (vanilla Linux containers, CI, Docker images), setup must:
-//!   * fall back to a 0600 key file at `<data-dir>/key`
-//!   * actually create the SQLite DB so the first-run gate passes
+//! Issue #100 / #101 regression coverage: setup must actually create the
+//! SQLite DB so the first-run gate passes.
 //!
 //! Rememora no longer wires any Claude Code / Gemini CLI lifecycle hooks —
 //! `setup --apply` only injects the agent instruction snippet and, if a
@@ -34,19 +32,18 @@ fn stub_claude_binary(home_path: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[test]
-fn setup_apply_no_keychain_creates_db_key_and_instructions_without_hooks() {
+fn setup_apply_creates_db_and_instructions_without_hooks() {
     let home = TempDir::new().expect("tempdir");
     let home_path = home.path();
 
     let bin_dir = stub_claude_binary(home_path);
 
     let db_path = home_path.join(".rememora").join("rememora.db");
-    let key_path = home_path.join(".rememora").join("key");
     let settings_path = home_path.join(".claude").join("settings.json");
     let instructions_path = home_path.join(".claude").join("CLAUDE.md");
 
     let mut cmd = Command::cargo_bin("rememora").expect("binary built");
-    cmd.env("REMEMORA_TEST_NO_KEYCHAIN", "1")
+    cmd
         .env("HOME", home_path)
         .env("REMEMORA_DB", &db_path)
         .env(
@@ -69,16 +66,9 @@ fn setup_apply_no_keychain_creates_db_key_and_instructions_without_hooks() {
         String::from_utf8_lossy(&output.stderr),
     );
 
-    // 1. Key file must exist with mode 0600.
-    assert!(key_path.exists(), "key file at {} not created", key_path.display());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&key_path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "key file perms {:o} != 600", mode & 0o777);
-    }
-    let key = std::fs::read_to_string(&key_path).unwrap();
-    assert!(!key.trim().is_empty(), "key file is empty");
+    // 1. No key is generated and the database is plain SQLite.
+    assert!(!home_path.join(".rememora").join("key").exists());
+    assert!(!rememora::crypto::is_db_encrypted(&db_path));
 
     // 2. DB must exist (first-run gate is `db_path.exists()`).
     assert!(db_path.exists(), "DB at {} not created", db_path.display());
@@ -169,7 +159,7 @@ fn setup_apply_strips_stale_rememora_hooks_from_existing_settings_json() {
     std::fs::write(hooks_dir.join("stop-curate.sh"), "#!/usr/bin/env bash\n# stale\n").unwrap();
 
     let mut cmd = Command::cargo_bin("rememora").expect("binary built");
-    cmd.env("REMEMORA_TEST_NO_KEYCHAIN", "1")
+    cmd
         .env("HOME", home_path)
         .env("REMEMORA_DB", &db_path)
         .env(
@@ -266,7 +256,7 @@ fn setup_apply_strips_stale_rememora_hooks_from_existing_settings_json() {
 
 fn setup_cmd(home_path: &std::path::Path, bin_dir: &std::path::Path) -> Command {
     let mut cmd = Command::cargo_bin("rememora").expect("binary built");
-    cmd.env("REMEMORA_TEST_NO_KEYCHAIN", "1")
+    cmd
         .env("REMEMORA_NO_UPDATE_CHECK", "1")
         .env("HOME", home_path)
         .env("REMEMORA_DB", home_path.join(".rememora").join("rememora.db"))

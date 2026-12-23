@@ -42,7 +42,7 @@ const MIGRATION_007_ADD_COLUMNS: &[(&str, &str)] = &[
 /// The transmute follows the sqlite-vec crate's own test pattern — there is no
 /// safe wrapper. See: https://docs.rs/sqlite-vec/latest/sqlite_vec/
 #[cfg(feature = "embed-candle")]
-fn register_vec_extension() {
+pub(crate) fn register_vec_extension() {
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| unsafe {
@@ -56,28 +56,41 @@ fn register_vec_extension() {
     });
 }
 
+/// Open the database, creating and migrating it as needed.
 pub fn open(path: &Path) -> Result<Connection> {
-    open_with_options(path, false)
-}
-
-pub fn open_with_options(path: &Path, no_encryption: bool) -> Result<Connection> {
     #[cfg(feature = "embed-candle")]
     register_vec_extension();
 
+    if crate::crypto::is_db_encrypted(path) {
+        anyhow::bail!("{}", crate::crypto::ENCRYPTED_DB_HELP);
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("Failed to create directory: {}", parent.display()))?;
     }
-    let conn = Connection::open(path)?;
-
-    // PRAGMA key must be the very first statement on a SQLCipher connection
-    if !no_encryption {
-        apply_encryption_key(&conn, path)?;
+    if !path.exists() {
+        create_private(path)?;
     }
-
+    let conn = Connection::open(path)?;
     configure(&conn)?;
     migrate(&conn)?;
     Ok(conn)
+}
+
+/// Create an empty file only the current user can read (mode 0600 on Unix).
+/// SQLite gives the -wal and -shm files the same mode as the database. A file
+/// that already exists is left as it is, so concurrent first opens are fine.
+pub fn create_private(path: &Path) -> Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    match opts.open(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(e).with_context(|| format!("Failed to create {}", path.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub fn open_memory() -> Result<Connection> {
@@ -271,48 +284,15 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     Ok(false)
 }
 
-/// Apply encryption key to a SQLCipher connection.
-/// - Encrypted DB: key is required (env/keychain/prompt)
-/// - Existing unencrypted DB: left as-is (user must run `rememora encrypt`)
-/// - New DB with key available: encrypted from the start
-fn apply_encryption_key(conn: &Connection, path: &Path) -> Result<()> {
-    use crate::crypto;
-
-    let encrypted = crypto::is_db_encrypted(path);
-    let exists = path.exists() && path.metadata().map(|m| m.len() > 0).unwrap_or(false);
-
-    if encrypted {
-        // DB is encrypted — key is required
-        let key = crypto::resolve_key(true)?
-            .with_context(|| "Encryption key required but not available")?;
-        conn.pragma_update(None, "key", &key)?;
-    } else if exists {
-        // DB exists and is unencrypted — don't apply a key.
-        // User must run `rememora encrypt` to migrate.
-    } else {
-        // New DB — encrypt if a key is available (env/keychain), don't prompt
-        if let Some(key) = crypto::resolve_key(false)? {
-            conn.pragma_update(None, "key", &key)?;
-        }
-    }
-
-    Ok(())
-}
-
 /// Error cases for `open_readonly_no_prompt`, designed for GUI callers that
 /// need to render a precise, actionable message rather than a generic failure.
 #[derive(Debug)]
 pub enum OpenReadonlyError {
     /// The DB file does not exist at `path`.
     DbMissing,
-    /// The DB file exists but is plain SQLite (no cipher applied). Viewer v0
-    /// expects the CLI to have set up an encrypted DB.
-    DbUnencrypted,
-    /// The DB is encrypted but no key is available in env or keychain.
-    /// The user needs to run the CLI first (`rememora init` flow) to populate
-    /// the keychain entry.
-    KeychainMissing,
-    /// Any other failure (SQLite open failure, bad cipher, IO, etc.).
+    /// The DB was encrypted by rememora 1.x and has not been converted yet.
+    DbEncrypted,
+    /// Any other failure (SQLite open failure, IO, etc.).
     Other(anyhow::Error),
 }
 
@@ -324,17 +304,7 @@ impl std::fmt::Display for OpenReadonlyError {
                 "Rememora database not found at the expected path. \
                  Run `rememora init` in a terminal first."
             ),
-            OpenReadonlyError::DbUnencrypted => write!(
-                f,
-                "Rememora database is present but unencrypted. \
-                 Run `rememora encrypt` in a terminal to migrate it."
-            ),
-            OpenReadonlyError::KeychainMissing => write!(
-                f,
-                "Rememora database is encrypted but no key was found in \
-                 REMEMORA_KEY or the OS keychain. Run `rememora init` in a \
-                 terminal first so the desktop app can decrypt the database."
-            ),
+            OpenReadonlyError::DbEncrypted => write!(f, "{}", crate::crypto::ENCRYPTED_DB_HELP),
             OpenReadonlyError::Other(e) => write!(f, "{e}"),
         }
     }
@@ -347,18 +317,14 @@ impl std::error::Error for OpenReadonlyError {}
 /// Contract vs `open`:
 /// - Never prompts on stdin — safe to call from a GUI/non-terminal process.
 /// - Requires the DB to already exist; returns `DbMissing` otherwise.
-/// - Requires the DB to already be encrypted; `DbUnencrypted` otherwise.
-///   (A viewer should not silently migrate the user's DB.)
-/// - Requires the key to be available via env or keychain; `KeychainMissing`
-///   otherwise.
+/// - Refuses a DB still encrypted by rememora 1.x with `DbEncrypted`; a viewer
+///   should not silently convert the user's DB.
 /// - Does **not** run migrations — a viewer must not mutate the DB schema,
 ///   even transiently.
 /// - Applies the same runtime PRAGMAs (`journal_mode=WAL`, `foreign_keys`,
 ///   `busy_timeout`, `cache_size`, `synchronous=NORMAL`) so concurrent
 ///   reads against the CLI's WAL are well-behaved.
 pub fn open_readonly_no_prompt(path: &Path) -> Result<Connection, OpenReadonlyError> {
-    use crate::crypto;
-
     #[cfg(feature = "embed-candle")]
     register_vec_extension();
 
@@ -366,20 +332,11 @@ pub fn open_readonly_no_prompt(path: &Path) -> Result<Connection, OpenReadonlyEr
         return Err(OpenReadonlyError::DbMissing);
     }
 
-    let encrypted = crypto::is_db_encrypted(path);
-    if !encrypted {
-        return Err(OpenReadonlyError::DbUnencrypted);
+    if crate::crypto::is_db_encrypted(path) {
+        return Err(OpenReadonlyError::DbEncrypted);
     }
 
-    let key = crypto::resolve_key_no_prompt()
-        .map_err(OpenReadonlyError::Other)?
-        .ok_or(OpenReadonlyError::KeychainMissing)?;
-
     let conn = Connection::open(path).map_err(|e| OpenReadonlyError::Other(e.into()))?;
-    // `pragma_update` for "key" must be the very first statement.
-    conn.pragma_update(None, "key", &key)
-        .map_err(|e| OpenReadonlyError::Other(e.into()))?;
-
     configure(&conn).map_err(OpenReadonlyError::Other)?;
     // Intentionally skip migrate(): viewer is read-only.
     Ok(conn)
@@ -421,17 +378,25 @@ mod tests {
     }
 
     #[test]
-    fn open_readonly_returns_db_unencrypted_for_plain_db() {
+    fn open_readonly_opens_a_plain_db_and_refuses_an_encrypted_one() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("plain.db");
-        // Create a plain (unencrypted) SQLite DB using `open_with_options`.
-        let conn = open_with_options(&path, true).expect("create plain db");
-        drop(conn);
+        drop(open(&path).expect("create plain db"));
+        open_readonly_no_prompt(&path).expect("plain db opens");
 
-        let err = open_readonly_no_prompt(&path).unwrap_err();
-        assert!(
-            matches!(err, OpenReadonlyError::DbUnencrypted),
-            "expected DbUnencrypted, got {err:?}"
-        );
+        let enc = tmp.path().join("enc.db");
+        std::fs::write(&enc, [7u8; 4096]).unwrap();
+        assert!(matches!(open_readonly_no_prompt(&enc), Err(OpenReadonlyError::DbEncrypted)));
+        assert!(open(&enc).unwrap_err().to_string().contains("rememora decrypt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_database_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("new.db");
+        drop(open(&path).unwrap());
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }

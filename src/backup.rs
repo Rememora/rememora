@@ -1,11 +1,6 @@
 //! Local snapshots of the live database (issue #143).
 //!
-//! A snapshot is made with the SQLite online backup API. Under SQLCipher the
-//! destination connection is keyed with the same key as the source before the
-//! copy starts: SQLCipher then copies pages as-is, so the snapshot stays
-//! encrypted with that key. An unkeyed destination is refused by SQLCipher
-//! ("backup is not supported with encrypted databases"), so a plaintext copy
-//! of an encrypted database cannot be produced by accident.
+//! A snapshot is made with the SQLite online backup API.
 //!
 //! The whole copy runs as one `step(-1)`, inside a single read transaction on
 //! the source, so writers on other connections (WAL mode) keep going and the
@@ -38,7 +33,6 @@ pub struct Manifest {
     /// Number of rows in `_migrations`.
     pub migrations: i64,
     pub last_migration: Option<String>,
-    pub encrypted: bool,
     pub counts: Counts,
     pub sha256: String,
     pub size_bytes: u64,
@@ -110,7 +104,12 @@ fn reserve_snapshot_path(dir: &Path) -> Result<PathBuf> {
             format!("{FILE_PREFIX}{stamp}-{n}{FILE_SUFFIX}")
         };
         let path = dir.join(name);
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        // Snapshots hold the same memories as the database: owner-only.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        match opts.open(&path) {
             Ok(_) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e).with_context(|| format!("Failed to create {}", path.display())),
@@ -120,21 +119,21 @@ fn reserve_snapshot_path(dir: &Path) -> Result<PathBuf> {
 }
 
 /// Snapshot `src` into a new file in `dir`, write its manifest, and return
-/// the snapshot path. `key` must be the source's key when it is encrypted.
-pub fn create_snapshot(src: &Connection, dir: &Path, key: Option<&str>) -> Result<(PathBuf, Manifest)> {
+/// the snapshot path.
+pub fn create_snapshot(src: &Connection, dir: &Path) -> Result<(PathBuf, Manifest)> {
     std::fs::create_dir_all(dir)
         .with_context(|| format!("Failed to create backup directory {}", dir.display()))?;
     let path = reserve_snapshot_path(dir)?;
-    let result = copy_into(src, &path, key);
+    let result = copy_into(src, &path);
     if let Err(e) = result {
         // Only our own, just-reserved file is removed.
         let _ = std::fs::remove_file(&path);
         return Err(e);
     }
 
-    let report = verify_snapshot(&path, key).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let report = verify_snapshot(&path).map_err(|e| anyhow::anyhow!("{e}"))?;
     let (migrations, last_migration) = {
-        let conn = open_snapshot_readonly(&path, key)?;
+        let conn = open_snapshot_readonly(&path)?;
         migrations(&conn)?
     };
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -144,7 +143,6 @@ pub fn create_snapshot(src: &Connection, dir: &Path, key: Option<&str>) -> Resul
         rememora_version: env!("CARGO_PKG_VERSION").to_string(),
         migrations,
         last_migration,
-        encrypted: crate::crypto::is_db_encrypted(&path),
         counts: report.counts,
         sha256: sha256_file(&path)?,
         size_bytes: std::fs::metadata(&path)?.len(),
@@ -154,11 +152,8 @@ pub fn create_snapshot(src: &Connection, dir: &Path, key: Option<&str>) -> Resul
     Ok((path, manifest))
 }
 
-fn copy_into(src: &Connection, path: &Path, key: Option<&str>) -> Result<()> {
+fn copy_into(src: &Connection, path: &Path) -> Result<()> {
     let mut dst = Connection::open(path)?;
-    if let Some(k) = key {
-        dst.pragma_update(None, "key", k)?;
-    }
     {
         let backup = rusqlite::backup::Backup::new(src, &mut dst)?;
         let mut attempts = 0;
@@ -187,24 +182,18 @@ fn copy_into(src: &Connection, path: &Path, key: Option<&str>) -> Result<()> {
 }
 
 /// Open a snapshot read-only. No migrations, no runtime PRAGMAs.
-pub fn open_snapshot_readonly(path: &Path, key: Option<&str>) -> Result<Connection> {
+pub fn open_snapshot_readonly(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .with_context(|| format!("Failed to open {}", path.display()))?;
-    if crate::crypto::is_db_encrypted(path) {
-        if let Some(k) = key {
-            conn.pragma_update(None, "key", k)?;
-        }
-    }
     Ok(conn)
 }
 
 #[derive(Debug)]
 pub struct VerifyReport {
     pub counts: Counts,
-    pub encrypted: bool,
     /// `Some(true)` when the manifest checksum matched, `None` without manifest.
     pub checksum_ok: Option<bool>,
 }
@@ -213,11 +202,6 @@ pub struct VerifyReport {
 pub enum VerifyError {
     Missing(PathBuf),
     ChecksumMismatch { expected: String, actual: String },
-    KeyMissing,
-    /// The file is unchanged since it was written, so the key must be wrong.
-    WrongKey,
-    /// Encrypted and unreadable, with no manifest to say which.
-    WrongKeyOrCorrupt(String),
     Corrupt(String),
     Other(anyhow::Error),
 }
@@ -231,21 +215,6 @@ impl std::fmt::Display for VerifyError {
                 "Checksum mismatch: the manifest says sha256 {expected}, the file is {actual}. \
                  The snapshot changed or is corrupt since it was taken."
             ),
-            VerifyError::KeyMissing => write!(
-                f,
-                "Snapshot is encrypted and no key is available. Set REMEMORA_KEY to the key the \
-                 database had when the snapshot was taken."
-            ),
-            VerifyError::WrongKey => write!(
-                f,
-                "Wrong key: the file matches its manifest checksum but cannot be decrypted with \
-                 the current key. Set REMEMORA_KEY to the key used when the snapshot was taken."
-            ),
-            VerifyError::WrongKeyOrCorrupt(e) => write!(
-                f,
-                "Cannot read the snapshot: wrong key or corrupt file (no manifest to tell them \
-                 apart): {e}"
-            ),
             VerifyError::Corrupt(e) => write!(f, "Snapshot is corrupt: {e}"),
             VerifyError::Other(e) => write!(f, "{e:#}"),
         }
@@ -254,9 +223,8 @@ impl std::fmt::Display for VerifyError {
 
 impl std::error::Error for VerifyError {}
 
-/// Check a snapshot: manifest checksum (when present), decryptability,
-/// `PRAGMA integrity_check`, and row counts.
-pub fn verify_snapshot(path: &Path, key: Option<&str>) -> Result<VerifyReport, VerifyError> {
+/// Check a snapshot: manifest checksum (when present), `PRAGMA integrity_check`, and row counts.
+pub fn verify_snapshot(path: &Path) -> Result<VerifyReport, VerifyError> {
     if !path.is_file() {
         return Err(VerifyError::Missing(path.to_path_buf()));
     }
@@ -270,19 +238,10 @@ pub fn verify_snapshot(path: &Path, key: Option<&str>) -> Result<VerifyReport, V
         }
         None => None,
     };
-    let encrypted = crate::crypto::is_db_encrypted(path);
-    if encrypted && key.is_none() {
-        return Err(VerifyError::KeyMissing);
-    }
-    let conn = open_snapshot_readonly(path, key).map_err(VerifyError::Other)?;
+    let conn = open_snapshot_readonly(path).map_err(VerifyError::Other)?;
 
     if let Err(e) = conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)) {
-        let msg = e.to_string();
-        return Err(match (encrypted, checksum_ok) {
-            (true, Some(true)) => VerifyError::WrongKey,
-            (true, None) => VerifyError::WrongKeyOrCorrupt(msg),
-            _ => VerifyError::Corrupt(msg),
-        });
+        return Err(VerifyError::Corrupt(e.to_string()));
     }
 
     let integrity: Result<Vec<String>, rusqlite::Error> = conn
@@ -295,7 +254,7 @@ pub fn verify_snapshot(path: &Path, key: Option<&str>) -> Result<VerifyReport, V
     }
 
     let counts = counts(&conn).map_err(|e| VerifyError::Corrupt(format!("{e:#}")))?;
-    Ok(VerifyReport { counts, encrypted, checksum_ok })
+    Ok(VerifyReport { counts, checksum_ok })
 }
 
 /// Record a passing verify in the snapshot's manifest, if it has one.
@@ -400,13 +359,10 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 /// database open. On success the WAL has been checkpointed into the main
 /// file, so the file moved aside is complete on its own. The next normal open
 /// switches the database back to WAL.
-pub fn ensure_exclusive(live: &Path, key: Option<&str>) -> Result<()> {
+pub fn ensure_exclusive(live: &Path) -> Result<()> {
     let conn = Connection::open(live)?;
     if crate::crypto::is_db_encrypted(live) {
-        match key {
-            Some(k) => conn.pragma_update(None, "key", k)?,
-            None => bail!("The live database is encrypted and no key is available"),
-        }
+        bail!("{}", crate::crypto::ENCRYPTED_DB_HELP);
     }
     conn.busy_timeout(std::time::Duration::from_millis(0))?;
     let mode: Result<String, _> = conn.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0));
@@ -427,8 +383,8 @@ pub fn ensure_exclusive(live: &Path, key: Option<&str>) -> Result<()> {
 /// temporary file next to `live`, verifies that copy, then moves the current
 /// database (and -wal/-shm) aside to `<live>.pre-restore-<UTC>` and moves the
 /// copy into place. Nothing is deleted.
-pub fn restore(snapshot: &Path, live: &Path, key: Option<&str>, dry_run: bool) -> Result<RestorePlan> {
-    let report = verify_snapshot(snapshot, key).map_err(|e| anyhow::anyhow!("{e}"))?;
+pub fn restore(snapshot: &Path, live: &Path, dry_run: bool) -> Result<RestorePlan> {
+    let report = verify_snapshot(snapshot).map_err(|e| anyhow::anyhow!("{e}"))?;
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let temp = sibling(live, &format!(".restore-tmp-{stamp}"));
     let live_exists = live.exists();
@@ -457,14 +413,14 @@ pub fn restore(snapshot: &Path, live: &Path, key: Option<&str>, dry_run: bool) -
     }
 
     if live_exists {
-        ensure_exclusive(live, key)?;
+        ensure_exclusive(live)?;
     }
     if let Some(parent) = live.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::copy(snapshot, &temp)
         .with_context(|| format!("Failed to copy snapshot to {}", temp.display()))?;
-    if let Err(e) = verify_snapshot(&temp, key) {
+    if let Err(e) = verify_snapshot(&temp) {
         bail!("Restored copy failed verification, live database untouched (copy left at {}): {e}", temp.display());
     }
 

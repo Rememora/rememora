@@ -4,16 +4,6 @@ use std::io::IsTerminal;
 use std::path::Path;
 
 use rememora::backup::{self, VerifyError};
-use rememora::crypto;
-
-/// The key for a database file: required when the file is encrypted.
-fn key_for(path: &Path) -> Result<Option<String>> {
-    if crypto::is_db_encrypted(path) {
-        Ok(Some(crypto::resolve_key(true)?.context("Encryption key required but not available")?))
-    } else {
-        Ok(None)
-    }
-}
 
 fn counts_line(c: &backup::Counts) -> String {
     format!(
@@ -24,8 +14,7 @@ fn counts_line(c: &backup::Counts) -> String {
 
 pub fn run_backup(conn: &Connection, db_path: &Path, to: Option<&Path>, keep: Option<usize>, json: bool) -> Result<()> {
     let dir = to.map(Path::to_path_buf).unwrap_or_else(|| backup::default_backup_dir(db_path));
-    let key = key_for(db_path)?;
-    let (path, manifest) = backup::create_snapshot(conn, &dir, key.as_deref())?;
+    let (path, manifest) = backup::create_snapshot(conn, &dir)?;
     let pruned = match keep {
         Some(n) => backup::prune(&dir, n)?,
         None => Vec::new(),
@@ -48,29 +37,18 @@ pub fn run_backup(conn: &Connection, db_path: &Path, to: Option<&Path>, keep: Op
             println!("  pruned {}", p.display());
         }
     }
-    if manifest.encrypted {
-        eprintln!(
-            "Note: this snapshot is encrypted with the current database key. The key is not stored \
-             in the backup directory; keep it safe (keychain, key file or REMEMORA_KEY), you need it to restore."
-        );
-    }
     Ok(())
 }
 
 pub fn run_verify(snapshot: &Path, json: bool) -> Result<()> {
-    let key = if crypto::is_db_encrypted(snapshot) {
-        crypto::resolve_key(true)?
-    } else {
-        None
-    };
-    match backup::verify_snapshot(snapshot, key.as_deref()) {
+    match backup::verify_snapshot(snapshot) {
         Ok(r) => {
             backup::mark_verified(snapshot)?;
             if json {
                 println!(
                     "{}",
                     serde_json::json!({
-                        "ok": true, "snapshot": snapshot, "encrypted": r.encrypted,
+                        "ok": true, "snapshot": snapshot,
                         "checksum": match r.checksum_ok { Some(_) => "match", None => "no manifest" },
                         "counts": r.counts,
                     })
@@ -82,7 +60,6 @@ pub fn run_verify(snapshot: &Path, json: bool) -> Result<()> {
                     if r.checksum_ok.is_some() { "matches manifest" } else { "no manifest, not checked" }
                 );
                 println!("  integrity_check: ok");
-                println!("  encrypted: {}", if r.encrypted { "yes" } else { "no" });
                 println!("  {}", counts_line(&r.counts));
             }
             Ok(())
@@ -91,9 +68,6 @@ pub fn run_verify(snapshot: &Path, json: bool) -> Result<()> {
             let kind = match &e {
                 VerifyError::Missing(_) => "missing",
                 VerifyError::ChecksumMismatch { .. } => "checksum_mismatch",
-                VerifyError::KeyMissing => "key_missing",
-                VerifyError::WrongKey => "wrong_key",
-                VerifyError::WrongKeyOrCorrupt(_) => "wrong_key_or_corrupt",
                 VerifyError::Corrupt(_) => "corrupt",
                 VerifyError::Other(_) => "error",
             };
@@ -117,7 +91,6 @@ pub fn run_list(db_path: &Path, dir: Option<&Path>, json: bool) -> Result<()> {
                     "created_at": e.created_at().map(|t| t.to_rfc3339()),
                     "size_bytes": e.size_bytes,
                     "counts": e.manifest.as_ref().map(|m| m.counts),
-                    "encrypted": e.manifest.as_ref().map(|m| m.encrypted),
                     "verified_at": e.manifest.as_ref().and_then(|m| m.verified_at.clone()),
                 })
             })
@@ -155,9 +128,8 @@ fn confirm(prompt: &str) -> Result<bool> {
 }
 
 pub fn run_restore(db_path: &Path, snapshot: &Path, dry_run: bool, yes: bool, json: bool) -> Result<()> {
-    let key = key_for(snapshot)?;
     // Check first, then ask, then act.
-    let plan = backup::restore(snapshot, db_path, key.as_deref(), true)?;
+    let plan = backup::restore(snapshot, db_path, true)?;
     let describe = |p: &backup::RestorePlan, verb: &str| {
         println!("{verb} {} -> {}", p.snapshot.display(), p.live.display());
         println!("  snapshot verified: {}", counts_line(&p.counts));
@@ -184,7 +156,7 @@ pub fn run_restore(db_path: &Path, snapshot: &Path, dry_run: bool, yes: bool, js
             bail!("Restore cancelled");
         }
     }
-    let done = backup::restore(snapshot, db_path, key.as_deref(), false)?;
+    let done = backup::restore(snapshot, db_path, false)?;
     if json {
         println!("{}", serde_json::to_string(&done)?);
     } else {

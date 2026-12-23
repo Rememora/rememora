@@ -153,7 +153,7 @@ fn home() -> PathBuf {
 }
 
 /// Directory older versions of `setup --apply` deployed bundled hook scripts
-/// to. Tracks `REMEMORA_DB` (mirrors `crypto::default_key_file_path`) so
+/// to. Tracks `REMEMORA_DB` so
 /// integration tests pointed at a scratch DB do not stomp the user's real
 /// `~/.rememora/hooks/`. Used only for one-time cleanup — nothing deploys
 /// scripts here anymore.
@@ -536,11 +536,11 @@ pub fn run(apply: bool, project_dir: Option<&Path>, agent_files: bool) -> Result
 }
 
 fn run_global(apply: bool, found: &[&AgentSpec]) -> Result<()> {
-    // Encryption writes a key and the DB, so a non-interactive dry run skips it.
+    // A non-interactive dry run writes nothing, the database included.
     if apply || interactive() {
-        setup_encryption()?;
+        setup_database()?;
     } else {
-        cliclack::log::info("Encryption: skipped in dry run")?;
+        cliclack::log::info("Database: skipped in dry run")?;
     }
 
     if found.is_empty() {
@@ -675,124 +675,19 @@ fn maybe_print_update_hint() {
     let _ = cliclack::log::info(advice.render_hint());
 }
 
-fn setup_encryption() -> Result<()> {
+/// Create the database, or explain how to convert one left encrypted by 1.x.
+fn setup_database() -> Result<()> {
     let db_path = rememora::db::default_db_path();
-
-    // Already encrypted — confirm we can still open it before claiming success.
-    //
-    // Issue #113: previously we returned Ok immediately on `is_db_encrypted`,
-    // even if every key source (env / file / keychain) was empty. Setup would
-    // print "already configured" and exit green while every subsequent
-    // `rememora` call errored on a no-tty key prompt. Now we also probe the
-    // key chain via `resolve_key_no_prompt` and, if no key is reachable, fall
-    // through to a recovery branch that re-runs the persist path (or surfaces
-    // a clear error in non-interactive environments).
-    if db_path.exists() && rememora::crypto::is_db_encrypted(&db_path) {
-        if rememora::crypto::resolve_key_no_prompt()?.is_some() {
-            cliclack::log::success("Encryption: already enabled")?;
-            return Ok(());
-        }
-
-        cliclack::log::warning(
-            "Database is encrypted but no key is reachable in env, file, or keychain.\n\
-             Paste your existing encryption key to restore access (or Ctrl-C to abort).",
-        )?;
-        let key = cliclack::password("Encryption key:")
-            .interact()
-            .context(
-                "Cannot prompt for key in non-interactive setup. \
-                 Set REMEMORA_KEY, restore ~/.rememora/key, or run `rememora decrypt` to recover.",
-            )?;
-        if key.trim().is_empty() {
-            anyhow::bail!(
-                "Empty key provided; cannot recover encrypted database. \
-                 Restore the original key file or use `rememora decrypt` if you have a backup."
-            );
-        }
-
-        // Verify the key actually opens the DB before persisting it — otherwise
-        // we'd happily store a wrong value and break every subsequent run.
-        std::env::set_var("REMEMORA_KEY", key.trim());
-        rememora::db::open(&db_path).context(
-            "Provided key did not open the database. \
-             Check for typos or restore from a known-good source.",
-        )?;
-
-        match rememora::crypto::persist_key(key.trim())? {
-            rememora::crypto::KeyStorageOutcome::Keychain => {
-                cliclack::log::success("Encryption key restored to OS keychain")?;
-            }
-            rememora::crypto::KeyStorageOutcome::File { path, .. } => {
-                cliclack::log::success(format!(
-                    "Encryption key restored to {} (mode 600)",
-                    tilde_path(&path),
-                ))?;
-            }
-        }
-        return Ok(());
+    if rememora::crypto::is_db_encrypted(&db_path) {
+        anyhow::bail!("{} Then run `rememora setup` again.", rememora::crypto::ENCRYPTED_DB_HELP);
     }
-
-    // Key already in env / file / keychain — encryption will apply automatically.
-    if rememora::crypto::resolve_key(false)?.is_some() {
-        if db_path.exists() {
-            // Unencrypted DB exists + key available — offer to encrypt.
-            let should_encrypt = cliclack::confirm("Database exists but is not encrypted. Encrypt now?")
-                .initial_value(true)
-                .interact()?;
-            if should_encrypt {
-                super::encrypt::run_encrypt(&db_path)?;
-            }
-        } else {
-            cliclack::log::success("Encryption: key found — new database will be encrypted")?;
-        }
-        // Ensure the DB exists so the first-run gate in main.rs passes.
-        ensure_db_initialized(&db_path)?;
-        return Ok(());
-    }
-
-    // No key anywhere — generate one and persist via the keychain → file
-    // fallback chain. We *must not* report success unless persistence succeeds
-    // (issue #100): on Linux without libsecret/secret-tool the keychain crate
-    // silently fails and previously left the user with an empty `~/.rememora/`
-    // and a `setup` claim that was untrue.
-    let key = rememora::crypto::generate_key();
-
-    match rememora::crypto::persist_key(&key)? {
-        rememora::crypto::KeyStorageOutcome::Keychain => {
-            // Round-trip readback already verified the value persisted
-            // (issue #109). Safe to claim keychain success.
-            cliclack::log::success("Encryption key stored in OS keychain")?;
-        }
-        rememora::crypto::KeyStorageOutcome::File { path, keychain_error: _ } => {
-            // Surface the trade-off explicitly — the file fallback is fine for
-            // CI / Docker / vanilla Linux but is weaker than a keychain entry.
-            // The exact `keychain_error` is intentionally elided from the
-            // user-facing message; it stays in code paths/logs for debugging.
-            cliclack::log::warning(format!(
-                "Encryption: keychain unavailable. Key written to {} (mode 600).\n\
-                 For stronger protection, install libsecret-1-0 (or equivalent)\n\
-                 and re-run `rememora setup`.",
-                tilde_path(&path),
-            ))?;
-        }
-    }
-
-    // If an unencrypted DB already exists, encrypt it in place.
-    if db_path.exists() {
-        super::encrypt::run_encrypt(&db_path)?;
-    }
-
-    // Always materialize the DB — the first-run gate in main.rs is
-    // `db_path.exists()`. Prior to issue #100 this path could leave the
-    // directory empty and every subsequent CLI call would bail with
-    // "Rememora is not set up yet".
-    ensure_db_initialized(&db_path)?;
-
-    Ok(())
+    // The first-run gate in main.rs is `db_path.exists()`, so setup must never
+    // report success without a database (issue #100).
+    ensure_db_initialized(&db_path)
 }
 
 /// Touch the SQLite DB so the first-run gate (`db_path.exists()`) passes.
-/// Opens once with `db::open` to apply the cipher key + run migrations,
+/// Opens once with `db::open` to run migrations,
 /// then drops the connection.
 fn ensure_db_initialized(db_path: &std::path::Path) -> Result<()> {
     if db_path.exists() && db_path.metadata().map(|m| m.len() > 0).unwrap_or(false) {

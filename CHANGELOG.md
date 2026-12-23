@@ -6,12 +6,27 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-23
+
+**Breaking: the database is no longer encrypted.** After upgrading from 1.x, run `rememora decrypt` once. Until then every other command stops with a message and changes nothing.
+
+### Removed
+
+- **Encryption at rest.** Databases are plain SQLite. `rememora setup` no longer generates or stores a key, and `rememora encrypt` is gone. The key usually sat in a plain file next to the database, the keychain support never stored anything (the `keyring` crate was built without a platform backend), and losing the key meant losing every memory. Use disk encryption (FileVault, BitLocker, LUKS) instead.
+- `encrypted` from `status --json`, and the `Encryption:` line from `status`.
+
+### Upgrading
+
+- `rememora decrypt` reads the key from `REMEMORA_KEY`, then `~/.rememora/key`, then a prompt. It refuses while another process has the database open, checks the copy before swapping it in, and keeps the encrypted original as `rememora.db.encrypted.bak`.
+- `--no-encryption` is accepted and ignored, so existing scripts and MCP registrations keep working. `REMEMORA_KEY` is ignored by everything except `decrypt`.
+
 ### Added
 
-- `rememora backup [--to <dir>] [--keep N]` takes a consistent snapshot of the live database (encrypted with the same key when the database is encrypted) with a sha256 manifest. `rememora backup verify <snapshot>` and `rememora backup list` check and list snapshots. (#143)
+- `rememora backup [--to <dir>] [--keep N]` takes a consistent snapshot of the live database with a sha256 manifest. `rememora backup verify <snapshot>` and `rememora backup list` check and list snapshots. (#143)
 - `rememora restore <snapshot> [--dry-run] [--yes]` verifies first and moves the current database aside to `*.pre-restore-<UTC>` instead of deleting it. (#143)
 - `rememora export --all [--out <file>]` writes a complete, versioned JSON dump and `rememora import <file>` loads it idempotently. (#143)
 - `rememora status` shows the newest backup and its age. (#143)
+- New databases and snapshots are created with mode 0600 on macOS and Linux.
 - **`rememora context --query "<task>"`** adds a "Relevant to" section with the best search hits for the task (search runs without bumping access counts). Without `--query`, the newest active session's intent is used.
 - **`rememora context --max-tokens N`** keeps the output within a token budget (default 2500, 0 for unlimited, estimated as characters / 4). A footer reports the tokens used and how many memories were left out (#146).
 - **`rememora context --json`** emits the same sections as the markdown output.
@@ -43,7 +58,6 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 - **`session end-active` could close another agent's session.** With several agents active on a project it ended the newest session of any agent. It now ends none, lists the candidates and exits non-zero unless `--agent` is given.
 - **Project filters treated `_` and `%` as wildcards.** `list_by_scope` (export, consolidate, evolve), duplicate detection on save, similar-memory hints, timeline, consolidation gating and eval metrics used `LIKE` on the project prefix, so `my_app` also matched `myXapp`. They now compare a literal prefix, as context and search do.
 - `importance` and `category` are validated on save.
-- `tests/test_encrypt.rs` and `tests/test_concurrent.rs` no longer pick up an encryption key from the developer's machine, which failed 6 of 10 encryption tests on any machine that had used rememora (#136).
 - `cargo clippy --all-targets -- -D warnings` passes: shared test helpers allow dead code that a given test binary does not use.
 
 ## [1.7.0] — 2026-09-15

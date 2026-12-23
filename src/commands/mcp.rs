@@ -37,10 +37,10 @@ const INVALID_PARAMS: i64 = -32602;
 
 const CATEGORIES: &[&str] = &["preference", "entity", "decision", "event", "case", "pattern"];
 
-pub fn run(no_encryption: bool) -> Result<()> {
+pub fn run() -> Result<()> {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    let server = Server::new(no_encryption);
+    let server = Server::new();
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -56,7 +56,6 @@ pub fn run(no_encryption: bool) -> Result<()> {
 }
 
 pub struct Server {
-    pub no_encryption: bool,
     /// `clientInfo.name` from `initialize`, the default `--agent` for saves.
     client_name: RefCell<Option<String>>,
 }
@@ -74,8 +73,8 @@ fn ok(id: Value, result: Value) -> Value {
 }
 
 impl Server {
-    pub fn new(no_encryption: bool) -> Self {
-        Server { no_encryption, client_name: RefCell::new(None) }
+    pub fn new() -> Self {
+        Server { client_name: RefCell::new(None) }
     }
 
     /// The client's name from `initialize`, if it sent one.
@@ -140,10 +139,7 @@ impl Server {
         ok(id, self.exec(argv))
     }
 
-    fn exec(&self, mut argv: Vec<String>) -> Value {
-        if self.no_encryption {
-            argv.insert(0, "--no-encryption".into());
-        }
+    fn exec(&self, argv: Vec<String>) -> Value {
         let exe = match std::env::current_exe() {
             Ok(p) => p,
             Err(e) => return tool_result(format!("Cannot locate rememora binary: {e}"), true),
@@ -432,7 +428,7 @@ mod tests {
 
     #[test]
     fn notifications_get_no_reply_and_unknown_methods_error() {
-        let s = Server::new(true);
+        let s = Server::new();
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = s.handle_line(r#"{"jsonrpc":"2.0","id":7,"method":"nope"}"#).unwrap();
         assert_eq!(r["error"]["code"], METHOD_NOT_FOUND);
@@ -497,7 +493,7 @@ mod tests {
         let explicit = json!({ "text": "t", "category": "case", "agent": "cursor" });
         assert_eq!(agent_of(&build_argv_for("memory_save", &explicit, "gemini-cli").unwrap().unwrap()), "cursor");
 
-        let s = Server::new(true);
+        let s = Server::new();
         assert_eq!(s.client_name(), None);
         s.handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"gemini-cli"}}}"#);
         assert_eq!(s.client_name().as_deref(), Some("gemini-cli"));
