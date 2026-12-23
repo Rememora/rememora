@@ -149,11 +149,10 @@ fn test_parent_session_chain() {
 fn end_active_is_scoped_by_agent_when_several_agents_are_active() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("rememora.db");
-    drop(rememora::db::open_with_options(&db, true).unwrap());
+    drop(rememora::db::open(&db).unwrap());
     let run = |args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_rememora"))
             .args(args)
-            .arg("--no-encryption")
             .current_dir(dir.path())
             .env("HOME", dir.path())
             .env("REMEMORA_DB", &db)
@@ -177,7 +176,7 @@ fn end_active_is_scoped_by_agent_when_several_agents_are_active() {
     assert!(stdout.contains(&claude) && stdout.contains(&codex), "lists candidates: {stdout}");
     assert!(stderr.contains("--agent"), "{stderr}");
 
-    let conn = rememora::db::open_with_options(&db, true).unwrap();
+    let conn = rememora::db::open(&db).unwrap();
     assert_eq!(session::list_active_for_project(&conn, "duo", 10).unwrap().len(), 2, "nothing ended");
     drop(conn);
 
@@ -185,7 +184,7 @@ fn end_active_is_scoped_by_agent_when_several_agents_are_active() {
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains(&claude));
 
-    let conn = rememora::db::open_with_options(&db, true).unwrap();
+    let conn = rememora::db::open(&db).unwrap();
     let left = session::list_active_for_project(&conn, "duo", 10).unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, codex);
@@ -194,6 +193,6 @@ fn end_active_is_scoped_by_agent_when_several_agents_are_active() {
     // One agent left: the bare form ends it, as before.
     let out = run(&["session", "end-active", "--project", "duo", "--auto-summary"]);
     assert!(out.status.success(), "{out:?}");
-    let conn = rememora::db::open_with_options(&db, true).unwrap();
+    let conn = rememora::db::open(&db).unwrap();
     assert!(session::list_active_for_project(&conn, "duo", 10).unwrap().is_empty());
 }

@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Homebrew](https://img.shields.io/badge/brew-Rememora%2Ftap-orange?style=flat-square)](https://github.com/Rememora/homebrew-tap)
 
-> **What's new in v1.7.0** — Rememora no longer wires any automatic Claude Code / Gemini CLI hooks; `rememora setup --apply` self-heals any existing install by stripping them out. `rememora dream` is the new manual catch-up command (curate + evolve in one pass). v1.6.0 before it fixed memories written from a git worktree being unreachable (worktree-aware project resolution + `rememora project reconcile`) and made memory consolidation bounded and reversible (`rememora evolve --apply`/`--undo-log`). Full notes: [v1.7.0](https://github.com/Rememora/rememora/releases/tag/v1.7.0) · [v1.6.0](https://github.com/Rememora/rememora/releases/tag/v1.6.0) · [CHANGELOG](CHANGELOG.md)
+> **What's new in v2.0.0**: Memories are stored in a plain SQLite file. Rememora no longer encrypts its database, so there is no key to lose and no keychain prompt. **Upgrading from 1.x:** run `rememora decrypt` once. Also new: handoff-aware `rememora context` with a token budget, better search ranking, `rememora mcp`, backup and restore, and setup for more agents. Full notes: [v2.0.0](https://github.com/Rememora/rememora/releases/tag/v2.0.0) · [CHANGELOG](CHANGELOG.md)
 
 Persistent, cross-agent memory for AI coding agents. One SQLite database, shared by every agent you use.
 
@@ -245,8 +245,8 @@ When `evolve --apply` writes, each decision is bounded and recorded:
   sent to the model at all
 - the writes and their undo record are one transaction — if the record cannot be
   written, nothing is
-- the undo record lives in the `evolve_undo` table **inside the encrypted
-  database** (not in a cleartext file), and carries SQL that reverses exactly
+- the undo record lives in the `evolve_undo` table **inside the
+  database**, and carries SQL that reverses exactly
   that decision. Read it with `rememora evolve --undo-log`.
 
 ## Agent Orchestration
@@ -373,8 +373,8 @@ and Claude Desktop use.
 ## Desktop App
 
 A native macOS app built with Tauri that renders your local memory database.
-v0 is deliberately minimal: it opens the encrypted DB **read-only**, never
-prompts for the key, and renders every non-superseded context newest-first,
+v0 is deliberately minimal: it opens the database **read-only**
+and renders every non-superseded context newest-first,
 paginated. No editing, no search, no charts yet — see
 [`docs/spikes/83-desktop-viewer.md`](docs/spikes/83-desktop-viewer.md) for the
 longer-term design.
@@ -387,24 +387,38 @@ pnpm tauri build    # unsigned .app + .dmg
 ```
 
 Requires Rust (stable), Node 22+, pnpm 9+, and Xcode Command Line Tools. If the
-app reports "Encryption key not available", run `rememora init` first.
+app reports that the database is encrypted, run `rememora decrypt` once.
+
+## Storage and Privacy
+
+Memories are stored unencrypted in `~/.rememora/rememora.db`. New databases and snapshots are created readable only by your user account, but any program running as you can read them. For protection on a lost or stolen machine, use disk encryption (FileVault, BitLocker, LUKS). Do not save passwords, tokens or other secrets as memories.
+
+### Upgrading from 1.x
+
+Rememora 1.x encrypted the database. Convert it once:
+
+```bash
+rememora decrypt
+```
+
+It uses `REMEMORA_KEY`, then `~/.rememora/key`, then asks for the key. The encrypted original is kept as `rememora.db.encrypted.bak`. Until you run it, every other command stops with a message and changes nothing. A 1.x database that is already unencrypted needs no conversion.
 
 ## Backup and Restore
 
-All memory lives in one SQLite (SQLCipher when encrypted) file. Take snapshots locally:
+All memory lives in one plain SQLite file. Take snapshots locally:
 
 ```bash
 rememora backup                     # snapshot into <data dir>/backups/ (UTC timestamped, never overwrites)
 rememora backup --to ~/safe --keep 7  # keep only the newest 7 snapshots made by this command
 rememora backup list                # time, size, counts, verified or not
-rememora backup verify <snapshot>   # checksum, key, PRAGMA integrity_check, row counts
+rememora backup verify <snapshot>   # checksum, PRAGMA integrity_check, row counts
 rememora restore <snapshot> --dry-run
 rememora restore <snapshot> --yes   # current database is moved aside to *.pre-restore-<UTC>, never deleted
 rememora export --all --out dump.json   # complete, versioned JSON of the whole database
 rememora import dump.json [--dry-run]   # loads it, skipping rows that already exist
 ```
 
-Snapshots use the SQLite online backup API, so they are consistent while other processes write. An encrypted database gives an encrypted snapshot with the same key. The key is never written to the backup directory: keep it (keychain, key file or `REMEMORA_KEY`), because an encrypted snapshot cannot be restored without it. Each snapshot has a `.manifest.json` beside it with its sha256, schema version and row counts. `restore` refuses while another process has the database open. `rememora status` shows the newest backup and its age.
+Snapshots use the SQLite online backup API, so they are consistent while other processes write. Snapshots are readable only by your user account. Each snapshot has a `.manifest.json` beside it with its sha256, schema version and row counts. `restore` refuses while another process has the database open. `rememora status` shows the newest backup and its age.
 
 ## Commands
 
@@ -441,6 +455,7 @@ Snapshots use the SQLite online backup API, so they are consistent while other p
 | `rememora mcp` | Run the stdio MCP server |
 | `rememora update [--check]` | Check GitHub for a newer release; print upgrade hint |
 | `rememora eval` | DB compliance metrics |
+| `rememora decrypt` | Convert a database encrypted by 1.x to plain SQLite |
 | `rememora status` | Show DB stats |
 | `rememora usage [--hooks]` | Aggregate LLM telemetry (or hook gate-outcomes with `--hooks`) |
 | `rememora export --project <name>` | Export as JSON or markdown |
@@ -718,7 +733,6 @@ cargo clippy        # Lint
 - [x] Memory consolidation (evolve + consolidate, BM25 clustering + LLM)
 - [x] Agent orchestration (agent-run + agent-loop)
 - [x] Eval benchmark harness (scenarios + long-run + conditions matrix)
-- [x] Encryption at rest (SQLCipher + keychain / file fallback)
 - [x] OTEL telemetry export (`rememora telemetry`)
 - [x] Recursion-gate observability (`rememora usage --hooks`)
 - [x] TUI dashboard for browsing memories

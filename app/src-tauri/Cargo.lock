@@ -1947,16 +1947,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "keyring"
-version = "3.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c"
-dependencies = [
- "log",
- "zeroize",
-]
-
-[[package]]
 name = "kuchikiki"
 version = "0.8.8-speedreader"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3039,7 +3029,7 @@ checksum = "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
 
 [[package]]
 name = "rememora"
-version = "1.2.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3047,12 +3037,12 @@ dependencies = [
  "cliclack",
  "crossterm",
  "dirs",
- "keyring",
  "ratatui",
  "rpassword",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "slug",
  "ulid",
  "ureq",

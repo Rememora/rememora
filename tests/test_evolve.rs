@@ -567,10 +567,10 @@ fn test_oversized_clusters_are_flagged() {
 
 /// Build a scratch database the CLI can open, seeded with one memory.
 ///
-/// Unencrypted and inside a tempdir, so nothing here can reach `~/.rememora`.
+/// Inside a tempdir, so nothing here can reach `~/.rememora`.
 fn scratch_db(dir: &std::path::Path) -> (std::path::PathBuf, String) {
     let db_path = dir.join("scratch.db");
-    let conn = rememora::db::open_with_options(&db_path, true).unwrap();
+    let conn = rememora::db::open(&db_path).unwrap();
     rememora::models::project::add(&conn, "ro", Some("/tmp/ro"), "Read-only", &[]).unwrap();
     let id = insert_memory(
         &conn,
@@ -587,21 +587,19 @@ fn scratch_db(dir: &std::path::Path) -> (std::path::PathBuf, String) {
 fn cli(db_path: &std::path::Path) -> assert_cmd::Command {
     let mut cmd = assert_cmd::Command::cargo_bin("rememora").expect("binary built");
     cmd.env("REMEMORA_DB", db_path)
-        .env("REMEMORA_READONLY", "1")
-        .arg("--no-encryption");
+        .env("REMEMORA_READONLY", "1");
     cmd
 }
 
 fn unguarded_cli(db_path: &std::path::Path) -> assert_cmd::Command {
     let mut cmd = assert_cmd::Command::cargo_bin("rememora").expect("binary built");
     cmd.env("REMEMORA_DB", db_path)
-        .env_remove("REMEMORA_READONLY")
-        .arg("--no-encryption");
+        .env_remove("REMEMORA_READONLY");
     cmd
 }
 
 fn memory_count(db_path: &std::path::Path) -> usize {
-    let conn = rememora::db::open_with_options(db_path, true).unwrap();
+    let conn = rememora::db::open(db_path).unwrap();
     context::list_by_scope(&conn, Some("memory"), None, Some("ro"), 100)
         .unwrap()
         .len()
@@ -704,7 +702,7 @@ fn a_consolidate_subagent_cannot_write_memories() {
     let (db_path, _) = scratch_db(dir.path());
     // Enough of a corpus that clustering finds something to consolidate.
     {
-        let conn = rememora::db::open_with_options(&db_path, true).unwrap();
+        let conn = rememora::db::open(&db_path).unwrap();
         insert_memory(
             &conn,
             "ro",
@@ -726,7 +724,7 @@ fn a_consolidate_subagent_cannot_write_memories() {
         &stub,
         "#!/bin/sh\n\
          # Stand in for the consolidation subagent: try to retire a memory.\n\
-         \"$REMEMORA_BIN\" --no-encryption save \"subagent wrote this\" \
+         \"$REMEMORA_BIN\" save \"subagent wrote this\" \
          --category decision --project ro >\"$REMEMORA_PROBE\" 2>&1\n\
          echo \"exit=$?\" >>\"$REMEMORA_PROBE\"\n\
          echo '{\"type\":\"result\",\"result\":\"proposal only\"}'\n",
@@ -772,7 +770,7 @@ fn a_consolidate_subagent_cannot_write_memories() {
     );
 }
 
-/// The undo journal is readable back out of the encrypted database — it is not
+/// The undo journal is readable back out of the database — it is not
 /// a file the user has to know about, and there is no cleartext sidecar.
 #[test]
 fn undo_log_reads_from_the_database_and_writes_no_sidecar() {

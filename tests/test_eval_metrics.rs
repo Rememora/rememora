@@ -28,14 +28,14 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-/// Create a scratch home + plain (unencrypted) DB.
+/// Create a scratch home + DB.
 ///
 /// Never touches `~/.rememora/rememora.db`: `REMEMORA_DB` redirects
 /// `db::default_db_path`, and the file is pre-created so the first-run gate in
 /// `main` passes without invoking `setup`.
 fn scratch_db(home: &TempDir) -> PathBuf {
     let db_path = home.path().join("rememora.db");
-    let conn = rememora::db::open_with_options(&db_path, true).expect("create scratch db");
+    let conn = rememora::db::open(&db_path).expect("create scratch db");
     drop(conn);
     db_path
 }
@@ -43,8 +43,7 @@ fn scratch_db(home: &TempDir) -> PathBuf {
 fn cli(db_path: &Path) -> Command {
     let mut cmd = Command::cargo_bin("rememora").expect("binary built");
     cmd.env("REMEMORA_DB", db_path)
-        .env("REMEMORA_DISABLE_HOOKS", "1")
-        .arg("--no-encryption");
+        .env("REMEMORA_DISABLE_HOOKS", "1");
     cmd
 }
 
@@ -67,7 +66,7 @@ fn eval_json(db_path: &Path, extra: &[&str]) -> Value {
 
 /// Open the scratch DB for the writes the CLI has no command for.
 fn direct(db_path: &Path) -> Connection {
-    rememora::db::open_with_options(db_path, true).expect("open scratch db")
+    rememora::db::open(db_path).expect("open scratch db")
 }
 
 /// A timestamp in the format the real write path uses

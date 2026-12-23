@@ -162,7 +162,7 @@ fn test_migration_006_backfills_last_accessed_from_updated_at() {
     let polluted = "2026-01-01T00:00:00+00:00";
 
     let id = {
-        let conn = rememora::db::open_with_options(&path, true).unwrap();
+        let conn = rememora::db::open(&path).unwrap();
         let id = context::insert(
             &conn,
             &make_test_insert("rememora://projects/test/memories/decisions/legacy", "Legacy"),
@@ -185,7 +185,7 @@ fn test_migration_006_backfills_last_accessed_from_updated_at() {
     };
 
     // Reopening runs migration 006.
-    let conn = rememora::db::open_with_options(&path, true).unwrap();
+    let conn = rememora::db::open(&path).unwrap();
 
     let ctx = context::get_by_id(&conn, &id).unwrap().unwrap();
     assert_eq!(

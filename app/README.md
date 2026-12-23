@@ -10,13 +10,11 @@ for the longer-term design.
 ## What it does (v0)
 
 - Launches as a native macOS app.
-- Opens the encrypted DB using the key from `REMEMORA_KEY` or the OS
-  keychain. **Never prompts** — the CLI is expected to have set up the
-  keychain entry first (`rememora init`).
+- Opens the database read-only.
 - Renders every non-superseded context (URI, name, abstract, category,
   timestamp), newest first, paginated at 200 rows per click.
-- Surfaces a clear error message if the DB is missing, unencrypted, or
-  the keychain key is not set.
+- Surfaces a clear error message if the DB is missing or was
+  encrypted by Rememora 1.x.
 
 What it **does not** do:
 
@@ -62,20 +60,14 @@ The app calls `rememora::db::open_readonly_no_prompt(&default_db_path())`,
 which:
 
 1. Requires the DB to exist — otherwise returns `DbMissing`.
-2. Requires the DB to be encrypted — otherwise returns `DbUnencrypted`.
-3. Resolves the SQLCipher key via `rememora::crypto::resolve_key_no_prompt`
-   (env → keychain), returning `KeychainMissing` if neither has it.
-4. Applies `PRAGMA key` before any other statement.
-5. Configures WAL + busy_timeout so concurrent CLI writes stay safe.
-6. **Never runs migrations** — the viewer never mutates the DB schema.
+2. Refuses a DB still encrypted by Rememora 1.x: returns `DbEncrypted`.
+3. Configures WAL + busy_timeout so concurrent CLI writes stay safe.
+4. **Never runs migrations** — the viewer never mutates the DB schema.
 
 ## Troubleshooting
 
-If the app shows "Encryption key not available", run:
+If the app shows "Database is encrypted", run this once in a terminal and reopen the app:
 
 ```bash
-rememora init
+rememora decrypt
 ```
-
-in a terminal. That CLI command stores the encryption key in the OS
-keychain. Reopen the app and it will pick up the key automatically.

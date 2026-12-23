@@ -96,11 +96,11 @@ fn test_migrations_idempotent() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("replay.db");
 
-    let conn = rememora::db::open_with_options(&path, true).unwrap();
+    let conn = rememora::db::open(&path).unwrap();
     let after_first = ledger_names(&conn);
     drop(conn);
 
-    let conn = rememora::db::open_with_options(&path, true).unwrap();
+    let conn = rememora::db::open(&path).unwrap();
     let after_second = ledger_names(&conn);
 
     assert_eq!(
@@ -129,12 +129,12 @@ fn test_migration_006_survives_a_lost_ledger_row() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("lost-ledger.db");
 
-    let conn = rememora::db::open_with_options(&path, true).unwrap();
+    let conn = rememora::db::open(&path).unwrap();
     conn.execute_batch("DELETE FROM _migrations WHERE name = '006_access_recency';")
         .unwrap();
     drop(conn);
 
-    let conn = rememora::db::open_with_options(&path, true)
+    let conn = rememora::db::open(&path)
         .expect("a lost ledger row must not brick the database");
 
     // The column survived untouched and the ledger is whole again.
@@ -155,7 +155,7 @@ fn test_migration_006_rolls_back_when_the_ledger_write_fails() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("ledger-boom.db");
 
-    let conn = rememora::db::open_with_options(&path, true).unwrap();
+    let conn = rememora::db::open(&path).unwrap();
     // Wind the schema back to its pre-006 shape, then make recording 006 fail.
     conn.execute_batch(
         "DROP INDEX IF EXISTS idx_ctx_last_accessed;
@@ -167,7 +167,7 @@ fn test_migration_006_rolls_back_when_the_ledger_write_fails() {
     .unwrap();
     drop(conn);
 
-    rememora::db::open_with_options(&path, true)
+    rememora::db::open(&path)
         .expect_err("recording 006 was rigged to fail, so the open must fail");
 
     // Inspect the file without running migrations — the DB is unencrypted here.

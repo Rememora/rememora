@@ -4,7 +4,7 @@ pub fn run() -> Result<()> {
     println!("Rememora Desktop (Tauri v2, macOS)");
     println!();
     println!("The desktop viewer is a separate Tauri project in the `app/` directory.");
-    println!("It opens the encrypted DB read-only and never prompts for the key.");
+    println!("It opens the database read-only.");
     println!();
     println!("To launch in development mode:");
     println!();
@@ -22,7 +22,7 @@ pub fn run() -> Result<()> {
     println!("  - Node 22+ and pnpm 9+ (for the frontend)");
     println!("  - Xcode Command Line Tools (for linking on macOS)");
     println!();
-    println!("If the app reports \"Encryption key not available\", run `rememora init`");
-    println!("first so the key is resolvable from the environment or OS keychain.");
+    println!("If the app reports that the database is encrypted, run `rememora decrypt`");
+    println!("once to convert it.");
     Ok(())
 }

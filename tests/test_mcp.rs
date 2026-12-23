@@ -2,8 +2,8 @@
 //! MCP server against a scratch database and drive a real session.
 //!
 //! The first-run gate in main.rs refuses a missing REMEMORA_DB, so the test
-//! materialises the database first with `rememora::db::open_with_options`
-//! (unencrypted), the same library call the rest of the suite uses. HOME is
+//! materialises the database first with `rememora::db::open`,
+//! the same library call the rest of the suite uses. HOME is
 //! pointed at the temp dir so nothing reaches the developer's real files.
 
 use serde_json::{json, Value};
@@ -38,7 +38,7 @@ fn call(c: &mut Client, id: u64, name: &str, arguments: Value) -> Value {
 
 fn spawn(dir: &std::path::Path, readonly: bool) -> Client {
     let db = dir.join("rememora.db");
-    drop(rememora::db::open_with_options(&db, true).expect("init scratch db"));
+    drop(rememora::db::open(&db).expect("init scratch db"));
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rememora"));
     if readonly {
@@ -47,10 +47,9 @@ fn spawn(dir: &std::path::Path, readonly: bool) -> Client {
         cmd.env_remove("REMEMORA_READONLY");
     }
     let mut child = cmd
-        .args(["mcp", "--no-encryption"])
+        .args(["mcp"])
         .env("HOME", dir)
         .env("REMEMORA_DB", &db)
-        .env("REMEMORA_TEST_NO_KEYCHAIN", "1")
         .env("REMEMORA_NO_UPDATE_CHECK", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

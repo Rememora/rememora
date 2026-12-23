@@ -18,8 +18,7 @@ use serde::Serialize;
 pub enum DbStatus {
     Ok,
     DbMissing,
-    DbUnencrypted,
-    KeychainMissing,
+    DbEncrypted,
     Other(String),
 }
 
@@ -27,8 +26,7 @@ impl From<&OpenReadonlyError> for DbStatus {
     fn from(e: &OpenReadonlyError) -> Self {
         match e {
             OpenReadonlyError::DbMissing => DbStatus::DbMissing,
-            OpenReadonlyError::DbUnencrypted => DbStatus::DbUnencrypted,
-            OpenReadonlyError::KeychainMissing => DbStatus::KeychainMissing,
+            OpenReadonlyError::DbEncrypted => DbStatus::DbEncrypted,
             OpenReadonlyError::Other(err) => DbStatus::Other(err.to_string()),
         }
     }
@@ -45,7 +43,7 @@ impl AppState {
     /// Try to open `~/.rememora/rememora.db` read-only and capture the result.
     ///
     /// Called once at startup. Never panics on expected failure modes
-    /// (missing DB, missing keychain key, unencrypted DB) — those become
+    /// (missing DB, DB still encrypted by 1.x) — those become
     /// `DbStatus` variants the UI surfaces.
     pub fn initialise() -> Self {
         let path = db::default_db_path();

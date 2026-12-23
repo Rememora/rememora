@@ -3,8 +3,7 @@
 export type DbStatus =
   | { tag: "Ok" }
   | { tag: "DbMissing" }
-  | { tag: "DbUnencrypted" }
-  | { tag: "KeychainMissing" }
+  | { tag: "DbEncrypted" }
   | { tag: "Other"; message: string };
 
 export interface ContextRow {
